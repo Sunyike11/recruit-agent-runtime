@@ -18,7 +18,10 @@ def parse_args(argv=None):
 
 def main(argv=None):
     args = parse_args(argv)
+    from dotenv import load_dotenv
     import uvicorn
+
+    load_dotenv(override=False)
 
     uvicorn.run(
         "src.api.app:app",

@@ -21,6 +21,7 @@ from src.runtime.entry import (
 )
 from src.runtime.event_envelope import build_runtime_event_payload
 from src.runtime.models import TaskStatus
+from src.runtime.postgres_store import PostgreSQLRuntimeStore
 from src.runtime.sqlite_store import SQLiteRuntimeStore
 from src.runtime.variant_runner import build_real_retriever_callable
 from src.skills.context import SkillExecutionContext
@@ -33,7 +34,9 @@ DEFAULT_DB_PATH = "storage/sqlite/recruit_api_runtime.sqlite"
 DEFAULT_BLOB_DIR = "storage/resume_blobs"
 
 
-def build_runtime_store(db_path: str | None = None) -> SQLiteRuntimeStore:
+def build_runtime_store(db_path: str | None = None, database_url: str | None = None) -> Any:
+    if database_url:
+        return PostgreSQLRuntimeStore(database_url)
     return SQLiteRuntimeStore(db_path or DEFAULT_DB_PATH)
 
 

@@ -10,6 +10,8 @@ from src.runtime.entry import (
 )
 from src.runtime.inspect import RuntimeInspector, RuntimeTaskInspection
 from src.runtime.models import Event, Session, Task, TaskStatus
+from src.runtime.postgres_store import PostgreSQLDependencyError, PostgreSQLRuntimeStore
+from src.runtime.protocols import RuntimeStore
 from src.runtime.resume import RuntimeResumeService
 from src.runtime.runner import RuntimeRunner
 from src.runtime.session import SessionManager
@@ -27,12 +29,15 @@ __all__ = [
     "Event",
     "InMemoryRuntimeStore",
     "OptionalCheckpointDependencyError",
+    "PostgreSQLDependencyError",
+    "PostgreSQLRuntimeStore",
     "RuntimeEntryConfig",
     "RuntimeEntryHarness",
     "RuntimeEntryResult",
     "RuntimeInspector",
     "RuntimeResumeService",
     "RuntimeRunner",
+    "RuntimeStore",
     "RuntimeTaskInspection",
     "RecruitGraphFactory",
     "RecruitGraphFactoryConfig",

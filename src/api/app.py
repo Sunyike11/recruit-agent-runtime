@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import os
 from typing import Any, Callable, Optional
 
 from fastapi import FastAPI, HTTPException, Request
@@ -26,6 +27,7 @@ def create_app(
     store: Any = None,
     runtime_submitter: Optional[Callable[..., Any]] = None,
     db_path: str | None = None,
+    database_url: str | None = None,
     worker_count: int = 2,
     queue_max_size: int = 20,
     task_timeout_seconds: float = 120.0,
@@ -33,7 +35,7 @@ def create_app(
 ) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        runtime_store = store or build_runtime_store(db_path)
+        runtime_store = store or build_runtime_store(db_path, database_url)
         candidate_store = build_candidate_store(db_path)
         review_memory_store = build_review_memory_store(db_path)
         blob_store = build_resume_blob_store()
@@ -118,4 +120,4 @@ def create_app(
     return app
 
 
-app = create_app()
+app = create_app(database_url=os.getenv("RECRUIT_RUNTIME_DATABASE_URL") or None)

@@ -155,6 +155,12 @@ curl -N -H "X-Tenant-ID: demo_tenant" \
 
 API 当前提供 `POST /matching/tasks`、`GET /tasks/{task_id}`、`GET /tasks/{task_id}/events`、`GET /tasks/{task_id}/stream`、`POST /tasks/{task_id}/feedback`、`GET /tasks/{task_id}/feedback`、`POST /tasks/{task_id}/cancel`。第一版使用进程内有界 worker queue；PostgreSQL、Redis、Celery 和完整认证属于后续计划。
 
+Phase 16C 开始提供可选的 PostgreSQL Runtime Store。设置
+`RECRUIT_RUNTIME_DATABASE_URL=postgresql://...` 后，Session、Task、Event、
+Checkpoint 和基础 Feedback 将写入 PostgreSQL；候选人、Review、Memory 和本地索引仍在
+后续阶段迁移。未设置该变量时继续使用 SQLite。当前队列仍是进程内队列，尚不能声称已完成
+Redis 或 Go Worker。
+
 ### Human Feedback、Review 与 Governed Memory
 
 提交人工反馈：
