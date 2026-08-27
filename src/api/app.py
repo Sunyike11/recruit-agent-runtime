@@ -17,6 +17,7 @@ from src.api.errors import APIError, ServiceNotReady, api_error_handler, http_er
 from src.api.routes.tasks import router as tasks_router
 from src.api.routes.candidates import router as candidates_router
 from src.api.routes.reviews import router as reviews_router
+from src.api.routes.internal_worker import router as internal_worker_router
 from src.api.schemas import HealthResponse
 from src.api.task_manager import AsyncTaskManager
 from src.api.task_queue import build_task_queue
@@ -31,6 +32,8 @@ def create_app(
     db_path: str | None = None,
     database_url: str | None = None,
     redis_url: str | None = None,
+    worker_token: str | None = None,
+    internal_workers_enabled: bool = True,
     worker_count: int = 2,
     queue_max_size: int = 20,
     task_timeout_seconds: float = 120.0,
@@ -57,12 +60,14 @@ def create_app(
             task_timeout_seconds=task_timeout_seconds,
             task_queue=build_task_queue(redis_url=redis_url, max_size=queue_max_size),
             task_state_store=PostgreSQLAPITaskStateStore(database_url) if database_url else None,
+            start_workers=internal_workers_enabled,
         )
         app.state.runtime_store = runtime_store
         app.state.candidate_store = candidate_store
         app.state.review_memory_store = review_memory_store
         app.state.resume_blob_store = blob_store
         app.state.task_manager = manager
+        app.state.worker_token = worker_token or ""
         app.state.ready = True
         await manager.start()
         try:
@@ -108,6 +113,8 @@ def create_app(
             "graph_factory_default_mode": graph_config.mode.value,
             "candidate_source_values": ["direct", "mcp"],
             "candidate_ingestion_available": True,
+            "external_worker_enabled": not internal_workers_enabled,
+            "worker_token_configured": bool(worker_token),
             "summary_only": True,
         }
 
@@ -122,10 +129,13 @@ def create_app(
     app.include_router(tasks_router)
     app.include_router(candidates_router)
     app.include_router(reviews_router)
+    app.include_router(internal_worker_router)
     return app
 
 
 app = create_app(
     database_url=os.getenv("RECRUIT_RUNTIME_DATABASE_URL") or None,
     redis_url=os.getenv("RECRUIT_REDIS_URL") or None,
+    worker_token=os.getenv("RECRUIT_WORKER_TOKEN") or None,
+    internal_workers_enabled=os.getenv("RECRUIT_EXTERNAL_WORKER", "").lower() not in {"1", "true", "yes"},
 )

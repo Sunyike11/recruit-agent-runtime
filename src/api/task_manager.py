@@ -66,6 +66,7 @@ class AsyncTaskManager:
         task_timeout_seconds: float = 120.0,
         task_queue: Optional[TaskQueue] = None,
         task_state_store: Optional[APITaskStateStore] = None,
+        start_workers: bool = True,
     ):
         self.store = store
         self.runtime_submitter = runtime_submitter
@@ -73,6 +74,7 @@ class AsyncTaskManager:
         self.worker_count = int(worker_count)
         self.queue = task_queue or InMemoryTaskQueue(max_size=int(queue_max_size))
         self.task_state_store = task_state_store
+        self.start_workers = bool(start_workers)
         self.task_timeout_seconds = float(task_timeout_seconds)
         self.tasks: Dict[str, APITaskRecord] = {}
         self.requests: Dict[str, CreateMatchingTaskRequest] = {}
@@ -120,7 +122,11 @@ class AsyncTaskManager:
         self.shutdown_requested = False
         await self.queue.start()
         await self._restore_recoverable_tasks()
-        self.workers = [asyncio.create_task(self._worker(index)) for index in range(self.worker_count)]
+        self.workers = (
+            [asyncio.create_task(self._worker(index)) for index in range(self.worker_count)]
+            if self.start_workers
+            else []
+        )
 
     async def stop(self) -> None:
         self.shutdown_requested = True
@@ -419,6 +425,19 @@ class AsyncTaskManager:
             if record.task_type == "candidate_ingestion":
                 self.metrics["ingestion_end_to_end_ms"].append((record.completed_perf - record.queue_entered_at) * 1000)
             self._persist(record)
+
+    async def execute_external(self, task_id: str, worker_id: str) -> tuple[APITaskRecord, bool]:
+        """Execute one task claimed through the external Go dispatcher."""
+        record = self.tasks.get(task_id)
+        if record is None and self.task_state_store is not None:
+            loaded = self.task_state_store.get(task_id)
+            if loaded is not None:
+                record = self._hydrate(*loaded)
+        if record is None:
+            raise TaskNotFound("Task not found")
+        before = record.status
+        await self._run_task(task_id, -1)
+        return record, before == "queued" and record.status != "queued"
 
     async def _restore_recoverable_tasks(self) -> None:
         if self.task_state_store is None:

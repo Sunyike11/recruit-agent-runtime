@@ -30,6 +30,7 @@ JD -> Planner -> Retriever -> CandidateProfilePreview -> Matcher -> claim_verify
 - Session、Task、Thread、Event Runtime
 - SQLite 默认持久化与可选 PostgreSQL Runtime Store
 - 可选 Redis Streams 任务队列（consumer group、ACK、retry、DLQ、pending reclaim）
+- Go Dispatcher 调度控制面（外部消费、心跳、重试、优雅停机）
 - Skill 硬故障时回退 Legacy Graph
 - Retriever 与 Matcher 离线评估
 - JD 伪装简历、Prompt Injection 等安全测试
@@ -173,7 +174,37 @@ Phase 16C3 在启用 `RECRUIT_RUNTIME_DATABASE_URL` 时进一步持久化 API ta
 版本化请求信封和 `(tenant_id, idempotency_key)` 唯一约束。服务启动会重新加载
 `queued / running / cancel_requested` 任务，其中中断的 `running` 任务会回到 `queued`
 等待至少一次投递。任务信封包含 JD 或摄取定位信息，生产部署应配合 PostgreSQL 磁盘加密、
-最小权限、保留期和审计策略。Go Dispatcher 尚未接入。
+最小权限、保留期和审计策略。
+
+### Go Dispatcher
+
+Phase 16D1 将 Redis 消费、pending reclaim、重试、DLQ、worker heartbeat 和优雅停机
+抽到 `go-worker/`。FastAPI 仍负责接收请求和写队列，Python Runtime 继续执行 LangGraph / Skill。
+
+生产式分离运行需要 PostgreSQL、Redis 和共享 worker token：
+
+```bash
+export RECRUIT_RUNTIME_DATABASE_URL='postgresql://...'
+export RECRUIT_REDIS_URL='redis://127.0.0.1:6379/0'
+export RECRUIT_EXTERNAL_WORKER=true
+export RECRUIT_WORKER_TOKEN='replace-with-a-long-random-secret'
+python scripts/run_api_server.py --host 127.0.0.1 --port 8765
+```
+
+在另一个进程启动 Go Dispatcher：
+
+```bash
+cd go-worker
+export RECRUIT_REDIS_URL='redis://127.0.0.1:6379/0'
+export RECRUIT_API_BASE_URL='http://127.0.0.1:8765'
+export RECRUIT_WORKER_TOKEN='replace-with-the-same-secret'
+go run .
+```
+
+Go Worker 从 `recruit:tasks` consumer group 取得 `task_id`，调用受
+`X-Worker-Token` 保护的内部执行端点。Python 通过 PostgreSQL 条件更新原子 claim 任务，
+所以 Redis 的至少一次重复投递不会导致同一任务被重复执行。内部端点不应直接暴露到公网；
+部署时应使用私网、TLS、密钥轮换和入口访问控制。
 
 ### Human Feedback、Review 与 Governed Memory
 
