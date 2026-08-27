@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from src.api.errors import IdempotencyConflict, QueueFull, TaskNotFound, TenantAccessDenied
 from src.api.schemas import CreateMatchingTaskRequest
+from src.api.task_queue import InMemoryTaskQueue, QueueDelivery, TaskQueue
 from src.runtime.entry import RuntimeEntryResult
 from src.runtime.inspect import RuntimeInspector
 
@@ -62,12 +63,13 @@ class AsyncTaskManager:
         worker_count: int = 2,
         queue_max_size: int = 20,
         task_timeout_seconds: float = 120.0,
+        task_queue: Optional[TaskQueue] = None,
     ):
         self.store = store
         self.runtime_submitter = runtime_submitter
         self.ingestion_submitter = ingestion_submitter
         self.worker_count = int(worker_count)
-        self.queue: asyncio.Queue[str] = asyncio.Queue(maxsize=int(queue_max_size))
+        self.queue = task_queue or InMemoryTaskQueue(max_size=int(queue_max_size))
         self.task_timeout_seconds = float(task_timeout_seconds)
         self.tasks: Dict[str, APITaskRecord] = {}
         self.requests: Dict[str, CreateMatchingTaskRequest] = {}
@@ -113,6 +115,7 @@ class AsyncTaskManager:
 
     async def start(self) -> None:
         self.shutdown_requested = False
+        await self.queue.start()
         self.workers = [asyncio.create_task(self._worker(index)) for index in range(self.worker_count)]
 
     async def stop(self) -> None:
@@ -120,6 +123,7 @@ class AsyncTaskManager:
         for worker in self.workers:
             worker.cancel()
         await asyncio.gather(*self.workers, return_exceptions=True)
+        await self.queue.close()
         self.executor.shutdown(wait=False, cancel_futures=True)
 
     async def submit(self, tenant_id: str, idempotency_key: str, request: CreateMatchingTaskRequest) -> tuple[APITaskRecord, bool]:
@@ -132,9 +136,6 @@ class AsyncTaskManager:
                 self.metrics["request_error_count"] += 1
                 raise IdempotencyConflict("Idempotency key already used for a different request")
             return self.tasks[existing.task_id], True
-        if self.queue.full():
-            self.metrics["request_error_count"] += 1
-            raise QueueFull("Task queue is full")
         record = APITaskRecord(
             task_id=str(uuid.uuid4()),
             session_id=str(uuid.uuid4()),
@@ -147,8 +148,13 @@ class AsyncTaskManager:
         self.tasks[record.task_id] = record
         self.requests[record.task_id] = request
         self.idempotency[idem_key] = IdempotencyEntry(record.task_id, fingerprint)
+        if not await self.queue.enqueue(record.task_id):
+            self.tasks.pop(record.task_id, None)
+            self.requests.pop(record.task_id, None)
+            self.idempotency.pop(idem_key, None)
+            self.metrics["request_error_count"] += 1
+            raise QueueFull("Task queue is full")
         self.metrics["task_created_count"] += 1
-        await self.queue.put(record.task_id)
         return record, False
 
     async def submit_ingestion(self, tenant_id: str, idempotency_key: str, request: Any) -> tuple[APITaskRecord, bool]:
@@ -161,9 +167,6 @@ class AsyncTaskManager:
                 self.metrics["request_error_count"] += 1
                 raise IdempotencyConflict("Idempotency key already used for a different request")
             return self.tasks[existing.task_id], True
-        if self.queue.full():
-            self.metrics["request_error_count"] += 1
-            raise QueueFull("Task queue is full")
         record = APITaskRecord(
             task_id=str(uuid.uuid4()),
             session_id=str(uuid.uuid4()),
@@ -176,8 +179,13 @@ class AsyncTaskManager:
         self.tasks[record.task_id] = record
         self.requests[record.task_id] = request
         self.idempotency[idem_key] = IdempotencyEntry(record.task_id, fingerprint)
+        if not await self.queue.enqueue(record.task_id):
+            self.tasks.pop(record.task_id, None)
+            self.requests.pop(record.task_id, None)
+            self.idempotency.pop(idem_key, None)
+            self.metrics["request_error_count"] += 1
+            raise QueueFull("Task queue is full")
         self.metrics["task_created_count"] += 1
-        await self.queue.put(record.task_id)
         return record, False
 
     def get_task(self, tenant_id: str, task_id: str) -> APITaskRecord:
@@ -297,11 +305,14 @@ class AsyncTaskManager:
 
     async def _worker(self, worker_index: int) -> None:
         while not self.shutdown_requested:
-            task_id = await self.queue.get()
+            delivery = await self.queue.reserve(f"python-{worker_index}")
             try:
-                await self._run_task(task_id, worker_index)
-            finally:
-                self.queue.task_done()
+                await self._run_task(delivery.task_id, worker_index)
+                await self.queue.ack(delivery)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                await self.queue.reject(delivery, error_type=type(exc).__name__, retryable=True)
 
     async def _run_task(self, task_id: str, worker_index: int) -> None:
         record = self.tasks.get(task_id)

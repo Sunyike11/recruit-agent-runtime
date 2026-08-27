@@ -19,6 +19,7 @@ from src.api.routes.candidates import router as candidates_router
 from src.api.routes.reviews import router as reviews_router
 from src.api.schemas import HealthResponse
 from src.api.task_manager import AsyncTaskManager
+from src.api.task_queue import build_task_queue
 from src.core.graph_factory import resolve_recruit_graph_factory_config
 
 
@@ -28,6 +29,7 @@ def create_app(
     runtime_submitter: Optional[Callable[..., Any]] = None,
     db_path: str | None = None,
     database_url: str | None = None,
+    redis_url: str | None = None,
     worker_count: int = 2,
     queue_max_size: int = 20,
     task_timeout_seconds: float = 120.0,
@@ -52,6 +54,7 @@ def create_app(
             worker_count=worker_count,
             queue_max_size=queue_max_size,
             task_timeout_seconds=task_timeout_seconds,
+            task_queue=build_task_queue(redis_url=redis_url, max_size=queue_max_size),
         )
         app.state.runtime_store = runtime_store
         app.state.candidate_store = candidate_store
@@ -120,4 +123,7 @@ def create_app(
     return app
 
 
-app = create_app(database_url=os.getenv("RECRUIT_RUNTIME_DATABASE_URL") or None)
+app = create_app(
+    database_url=os.getenv("RECRUIT_RUNTIME_DATABASE_URL") or None,
+    redis_url=os.getenv("RECRUIT_REDIS_URL") or None,
+)

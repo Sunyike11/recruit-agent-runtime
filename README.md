@@ -28,7 +28,8 @@ JD -> Planner -> Retriever -> CandidateProfilePreview -> Matcher -> claim_verify
 - Human Feedback Review Loop：人工决策、correction overlay、Memory Candidate 审批
 - Governed Memory：active / revoked / expired / superseded 状态与显式 `memory_mode=governed`
 - Session、Task、Thread、Event Runtime
-- SQLite 任务状态与事件日志持久化
+- SQLite 默认持久化与可选 PostgreSQL Runtime Store
+- 可选 Redis Streams 任务队列（consumer group、ACK、retry、DLQ、pending reclaim）
 - Skill 硬故障时回退 Legacy Graph
 - Retriever 与 Matcher 离线评估
 - JD 伪装简历、Prompt Injection 等安全测试
@@ -53,7 +54,9 @@ flowchart TD
     N --> J[Candidate Provider / Index]
     A --> Q[Async Task API]
     Q --> B
-    B --> K[SQLite Runtime Store]
+    B --> K[SQLite / PostgreSQL Runtime Store]
+    Q --> RS[In-process Queue / Redis Streams]
+    RS --> B
     K --> L[Session / Task / Event]
 ```
 
@@ -153,13 +156,19 @@ curl -N -H "X-Tenant-ID: demo_tenant" \
   "http://127.0.0.1:8765/tasks/<task_id>/stream"
 ```
 
-API 当前提供 `POST /matching/tasks`、`GET /tasks/{task_id}`、`GET /tasks/{task_id}/events`、`GET /tasks/{task_id}/stream`、`POST /tasks/{task_id}/feedback`、`GET /tasks/{task_id}/feedback`、`POST /tasks/{task_id}/cancel`。第一版使用进程内有界 worker queue；PostgreSQL、Redis、Celery 和完整认证属于后续计划。
+API 当前提供 `POST /matching/tasks`、`GET /tasks/{task_id}`、`GET /tasks/{task_id}/events`、`GET /tasks/{task_id}/stream`、`POST /tasks/{task_id}/feedback`、`GET /tasks/{task_id}/feedback`、`POST /tasks/{task_id}/cancel`。默认仍采用零外部依赖的 SQLite 和进程内有界队列；PostgreSQL Runtime Store 与 Redis Streams 可通过环境变量分别启用。
 
 Phase 16C 开始提供可选的 PostgreSQL Runtime Store。设置
 `RECRUIT_RUNTIME_DATABASE_URL=postgresql://...` 后，Session、Task、Event、
 Checkpoint 和基础 Feedback 将写入 PostgreSQL；候选人、Review、Memory 和本地索引仍在
-后续阶段迁移。未设置该变量时继续使用 SQLite。当前队列仍是进程内队列，尚不能声称已完成
-Redis 或 Go Worker。
+后续阶段迁移。未设置该变量时继续使用 SQLite。
+
+Phase 16C2 增加可选 Redis Streams 队列。设置 `RECRUIT_REDIS_URL=redis://...`
+后，API 使用 `recruit:tasks` stream 和 `recruit-workers` consumer group，支持显式 ACK、
+失败重试记录、Dead Letter Queue 以及通过 `XAUTOCLAIM` 回收超时 pending message。
+未设置时仍使用原有进程内有界队列。当前 Redis message 只携带版本化 `task_id` 信封；
+API task 请求和幂等记录还没有全部迁入 PostgreSQL，因此现阶段不能宣称 API 重启后可以
+完整恢复任务。下一阶段会先补齐该持久化边界，再让 Go Dispatcher 接管消费、租约和心跳。
 
 ### Human Feedback、Review 与 Governed Memory
 
