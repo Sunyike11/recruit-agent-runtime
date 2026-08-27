@@ -206,6 +206,32 @@ Go Worker 从 `recruit:tasks` consumer group 取得 `task_id`，调用受
 所以 Redis 的至少一次重复投递不会导致同一任务被重复执行。内部端点不应直接暴露到公网；
 部署时应使用私网、TLS、密钥轮换和入口访问控制。
 
+### 跨服务可靠性验证
+
+仓库提供 `compose.reliability.yml`，只启动临时 PostgreSQL 16 和 Redis 7；数据目录使用
+tmpfs，不承载真实候选人数据。确定性 smoke API 不调用真实 LLM，验证以下路径：
+
+- FastAPI → PostgreSQL API task state → Redis Streams；
+- Go Dispatcher → Python 内部执行端点；
+- Go Worker 在执行请求中途退出后的 pending reclaim；
+- Worker 停机期间形成的任务积压在重启后完成；
+- PostgreSQL 原子 claim 对重复投递的抑制。
+
+```bash
+docker compose -f compose.reliability.yml up -d --wait
+
+export RECRUIT_RUNTIME_DATABASE_URL='postgresql://recruit:recruit_local_only@127.0.0.1:54329/recruit_graph'
+export RECRUIT_REDIS_URL='redis://127.0.0.1:56379/0'
+export RECRUIT_WORKER_TOKEN='local-smoke-secret'
+
+python scripts/run_cross_service_reliability.py --concurrency 8
+
+docker compose -f compose.reliability.yml down
+```
+
+脚本会构建临时 Go 二进制、启动专用 API/Worker 子进程，并在退出时清理这些进程和二进制。
+Compose 使用固定的本地测试密码，只适用于 loopback 开发环境，不得复用到部署环境。
+
 ### Human Feedback、Review 与 Governed Memory
 
 提交人工反馈：

@@ -71,6 +71,7 @@ plan.md
 build/
 dist/
 *.egg-info/
+/go-worker/recruit-go-worker
 
 # Synthetic rendered resume text exports are reproducible from candidates.json
 /evaluation_data/v1/resumes/
