@@ -166,9 +166,14 @@ Checkpoint 和基础 Feedback 将写入 PostgreSQL；候选人、Review、Memory
 Phase 16C2 增加可选 Redis Streams 队列。设置 `RECRUIT_REDIS_URL=redis://...`
 后，API 使用 `recruit:tasks` stream 和 `recruit-workers` consumer group，支持显式 ACK、
 失败重试记录、Dead Letter Queue 以及通过 `XAUTOCLAIM` 回收超时 pending message。
-未设置时仍使用原有进程内有界队列。当前 Redis message 只携带版本化 `task_id` 信封；
-API task 请求和幂等记录还没有全部迁入 PostgreSQL，因此现阶段不能宣称 API 重启后可以
-完整恢复任务。下一阶段会先补齐该持久化边界，再让 Go Dispatcher 接管消费、租约和心跳。
+未设置时仍使用原有进程内有界队列。Redis message 只携带版本化 `task_id` 信封，完整请求
+由 PostgreSQL API task state 提供；只有同时配置 PostgreSQL 和 Redis 才具备重启恢复基础。
+
+Phase 16C3 在启用 `RECRUIT_RUNTIME_DATABASE_URL` 时进一步持久化 API task record、
+版本化请求信封和 `(tenant_id, idempotency_key)` 唯一约束。服务启动会重新加载
+`queued / running / cancel_requested` 任务，其中中断的 `running` 任务会回到 `queued`
+等待至少一次投递。任务信封包含 JD 或摄取定位信息，生产部署应配合 PostgreSQL 磁盘加密、
+最小权限、保留期和审计策略。Go Dispatcher 尚未接入。
 
 ### Human Feedback、Review 与 Governed Memory
 

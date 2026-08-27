@@ -20,6 +20,7 @@ from src.api.routes.reviews import router as reviews_router
 from src.api.schemas import HealthResponse
 from src.api.task_manager import AsyncTaskManager
 from src.api.task_queue import build_task_queue
+from src.api.task_state import PostgreSQLAPITaskStateStore
 from src.core.graph_factory import resolve_recruit_graph_factory_config
 
 
@@ -55,6 +56,7 @@ def create_app(
             queue_max_size=queue_max_size,
             task_timeout_seconds=task_timeout_seconds,
             task_queue=build_task_queue(redis_url=redis_url, max_size=queue_max_size),
+            task_state_store=PostgreSQLAPITaskStateStore(database_url) if database_url else None,
         )
         app.state.runtime_store = runtime_store
         app.state.candidate_store = candidate_store

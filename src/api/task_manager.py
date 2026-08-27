@@ -3,13 +3,14 @@ import hashlib
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Mapping, Optional
 
 from src.api.errors import IdempotencyConflict, QueueFull, TaskNotFound, TenantAccessDenied
 from src.api.schemas import CreateMatchingTaskRequest
 from src.api.task_queue import InMemoryTaskQueue, QueueDelivery, TaskQueue
+from src.api.task_state import APITaskStateStore
 from src.runtime.entry import RuntimeEntryResult
 from src.runtime.inspect import RuntimeInspector
 
@@ -64,12 +65,14 @@ class AsyncTaskManager:
         queue_max_size: int = 20,
         task_timeout_seconds: float = 120.0,
         task_queue: Optional[TaskQueue] = None,
+        task_state_store: Optional[APITaskStateStore] = None,
     ):
         self.store = store
         self.runtime_submitter = runtime_submitter
         self.ingestion_submitter = ingestion_submitter
         self.worker_count = int(worker_count)
         self.queue = task_queue or InMemoryTaskQueue(max_size=int(queue_max_size))
+        self.task_state_store = task_state_store
         self.task_timeout_seconds = float(task_timeout_seconds)
         self.tasks: Dict[str, APITaskRecord] = {}
         self.requests: Dict[str, CreateMatchingTaskRequest] = {}
@@ -116,6 +119,7 @@ class AsyncTaskManager:
     async def start(self) -> None:
         self.shutdown_requested = False
         await self.queue.start()
+        await self._restore_recoverable_tasks()
         self.workers = [asyncio.create_task(self._worker(index)) for index in range(self.worker_count)]
 
     async def stop(self) -> None:
@@ -131,6 +135,8 @@ class AsyncTaskManager:
         fingerprint = _fingerprint_request(request)
         idem_key = (tenant_id, idempotency_key)
         existing = self.idempotency.get(idem_key)
+        if existing is None:
+            existing = self._load_idempotency(tenant_id, idempotency_key)
         if existing:
             if existing.fingerprint != fingerprint:
                 self.metrics["request_error_count"] += 1
@@ -148,10 +154,18 @@ class AsyncTaskManager:
         self.tasks[record.task_id] = record
         self.requests[record.task_id] = request
         self.idempotency[idem_key] = IdempotencyEntry(record.task_id, fingerprint)
+        try:
+            self._create_persisted(record, request.model_dump(mode="json"))
+        except Exception:
+            replay = self._resolve_create_race(record, idem_key, fingerprint)
+            if replay is not None:
+                return replay, True
+            raise
         if not await self.queue.enqueue(record.task_id):
             self.tasks.pop(record.task_id, None)
             self.requests.pop(record.task_id, None)
             self.idempotency.pop(idem_key, None)
+            self._delete_persisted(record.task_id)
             self.metrics["request_error_count"] += 1
             raise QueueFull("Task queue is full")
         self.metrics["task_created_count"] += 1
@@ -162,6 +176,8 @@ class AsyncTaskManager:
         fingerprint = _fingerprint_ingestion_request(request)
         idem_key = (tenant_id, idempotency_key)
         existing = self.idempotency.get(idem_key)
+        if existing is None:
+            existing = self._load_idempotency(tenant_id, idempotency_key)
         if existing:
             if existing.fingerprint != fingerprint:
                 self.metrics["request_error_count"] += 1
@@ -179,10 +195,18 @@ class AsyncTaskManager:
         self.tasks[record.task_id] = record
         self.requests[record.task_id] = request
         self.idempotency[idem_key] = IdempotencyEntry(record.task_id, fingerprint)
+        try:
+            self._create_persisted(record, _request_payload(request))
+        except Exception:
+            replay = self._resolve_create_race(record, idem_key, fingerprint)
+            if replay is not None:
+                return replay, True
+            raise
         if not await self.queue.enqueue(record.task_id):
             self.tasks.pop(record.task_id, None)
             self.requests.pop(record.task_id, None)
             self.idempotency.pop(idem_key, None)
+            self._delete_persisted(record.task_id)
             self.metrics["request_error_count"] += 1
             raise QueueFull("Task queue is full")
         self.metrics["task_created_count"] += 1
@@ -190,6 +214,10 @@ class AsyncTaskManager:
 
     def get_task(self, tenant_id: str, task_id: str) -> APITaskRecord:
         record = self.tasks.get(task_id)
+        if record is None and self.task_state_store is not None:
+            loaded = self.task_state_store.get(task_id)
+            if loaded is not None:
+                record = self._hydrate(*loaded)
         if record is None:
             raise TaskNotFound("Task not found")
         if record.tenant_id != tenant_id:
@@ -207,6 +235,7 @@ class AsyncTaskManager:
             self.metrics["task_cancel_count"] += 1
         elif record.status == "running":
             record.status = "cancel_requested"
+        self._persist(record)
         return record
 
     def events_for_task(self, tenant_id: str, task_id: str, *, after_event_id: str = "", limit: int = 100) -> List[Dict[str, Any]]:
@@ -323,9 +352,12 @@ class AsyncTaskManager:
             record.status = "cancelled"
             record.completed_at = utc_text()
             return
+        if self.task_state_store is not None and not self.task_state_store.claim(task_id):
+            return
         record.status = "running"
         record.started_at = utc_text()
         record.queue_started_at = time.perf_counter()
+        self._persist(record)
         self.metrics["queue_wait_ms"].append((record.queue_started_at - record.queue_entered_at) * 1000)
         loop = asyncio.get_running_loop()
         try:
@@ -386,6 +418,67 @@ class AsyncTaskManager:
             self.metrics["end_to_end_task_ms"].append((record.completed_perf - record.queue_entered_at) * 1000)
             if record.task_type == "candidate_ingestion":
                 self.metrics["ingestion_end_to_end_ms"].append((record.completed_perf - record.queue_entered_at) * 1000)
+            self._persist(record)
+
+    async def _restore_recoverable_tasks(self) -> None:
+        if self.task_state_store is None:
+            return
+        for record_data, request_data in self.task_state_store.list_recoverable():
+            record = self._hydrate(record_data, request_data)
+            if record.status == "cancel_requested":
+                record.cancel_requested = True
+            elif record.status == "running":
+                record.status = "queued"
+                self._persist(record)
+            await self.queue.enqueue(record.task_id, attempt=2)
+
+    def _hydrate(self, record_data: Mapping[str, Any], request_data: Mapping[str, Any]) -> APITaskRecord:
+        allowed = APITaskRecord.__dataclass_fields__.keys()
+        record = APITaskRecord(**{key: value for key, value in record_data.items() if key in allowed})
+        if record.task_type == "matching":
+            request = CreateMatchingTaskRequest.model_validate(request_data)
+        else:
+            request = type("RecoveredIngestionRequest", (), dict(request_data))()
+        self.tasks[record.task_id] = record
+        self.requests[record.task_id] = request
+        self.idempotency[(record.tenant_id, record.idempotency_key)] = IdempotencyEntry(
+            record.task_id, record.request_fingerprint
+        )
+        return record
+
+    def _load_idempotency(self, tenant_id: str, key: str) -> Optional[IdempotencyEntry]:
+        if self.task_state_store is None:
+            return None
+        loaded = self.task_state_store.find_idempotency(tenant_id, key)
+        if loaded is None:
+            return None
+        record = self._hydrate(*loaded)
+        return IdempotencyEntry(record.task_id, record.request_fingerprint)
+
+    def _create_persisted(self, record: APITaskRecord, request_payload: Mapping[str, Any]) -> None:
+        if self.task_state_store is not None:
+            self.task_state_store.create(asdict(record), request_payload)
+
+    def _persist(self, record: APITaskRecord) -> None:
+        if self.task_state_store is not None:
+            self.task_state_store.update(asdict(record))
+
+    def _delete_persisted(self, task_id: str) -> None:
+        if self.task_state_store is not None:
+            self.task_state_store.delete(task_id)
+
+    def _resolve_create_race(
+        self, record: APITaskRecord, idem_key: tuple[str, str], fingerprint: str
+    ) -> Optional[APITaskRecord]:
+        self.tasks.pop(record.task_id, None)
+        self.requests.pop(record.task_id, None)
+        self.idempotency.pop(idem_key, None)
+        existing = self._load_idempotency(*idem_key)
+        if existing is None:
+            return None
+        if existing.fingerprint != fingerprint:
+            raise IdempotencyConflict("Idempotency key already used for a different request")
+        return self.tasks[existing.task_id]
 
 
 def _fingerprint_request(request: CreateMatchingTaskRequest) -> str:
@@ -412,6 +505,12 @@ def _fingerprint_ingestion_request(request: Any) -> str:
         ]
     )
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _request_payload(request: Any) -> Dict[str, Any]:
+    if hasattr(request, "model_dump"):
+        return dict(request.model_dump(mode="json"))
+    return {key: value for key, value in vars(request).items() if isinstance(value, (str, int, float, bool, type(None)))}
 
 
 def _latency_summary(values: List[float]) -> Dict[str, Any]:
