@@ -206,6 +206,10 @@ Go Worker 从 `recruit:tasks` consumer group 取得 `task_id`，调用受
 所以 Redis 的至少一次重复投递不会导致同一任务被重复执行。内部端点不应直接暴露到公网；
 部署时应使用私网、TLS、密钥轮换和入口访问控制。
 
+Go Dispatcher 默认以 4 个并发 goroutine 执行任务，可通过
+`RECRUIT_WORKER_CONCURRENCY` 调整。SIGTERM/SIGINT 会停止领取新消息并等待已领取任务完成；
+可靠性 smoke 使用 SIGKILL 模拟真正的 worker crash。
+
 ### 跨服务可靠性验证
 
 仓库提供 `compose.reliability.yml`，只启动临时 PostgreSQL 16 和 Redis 7；数据目录使用
@@ -231,6 +235,17 @@ docker compose -f compose.reliability.yml down
 
 脚本会构建临时 Go 二进制、启动专用 API/Worker 子进程，并在退出时清理这些进程和二进制。
 Compose 使用固定的本地测试密码，只适用于 loopback 开发环境，不得复用到部署环境。
+
+2026-08-29 已在 macOS arm64、Docker Desktop、PostgreSQL 16、Redis 7 环境完成真实验证：
+10/10 task completed、8 个停机积压任务恢复、worker SIGKILL 后 pending message 成功 reclaim、
+Redis DLQ 为 0、最终 pending 为 0。并发场景观察到 Redis 的至少一次重复投递，PostgreSQL
+原子 claim 成功阻止重复业务执行。
+
+如果 Docker Desktop 已启动但终端提示 `docker: command not found`，可在当前终端执行：
+
+```bash
+export PATH="$HOME/.docker/bin:$PATH"
+```
 
 ### Human Feedback、Review 与 Governed Memory
 

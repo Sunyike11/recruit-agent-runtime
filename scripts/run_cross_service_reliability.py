@@ -99,6 +99,13 @@ def _stop(process):
         process.wait(timeout=5)
 
 
+def _kill(process):
+    if process is None or process.poll() is not None:
+        return
+    os.killpg(process.pid, signal.SIGKILL)
+    process.wait(timeout=5)
+
+
 def main(argv=None):
     args = parse_args(argv)
     env = os.environ.copy()
@@ -111,6 +118,7 @@ def main(argv=None):
         "RECRUIT_API_BASE_URL": base_url,
         "RECRUIT_EXTERNAL_WORKER": "true",
         "RECRUIT_RECLAIM_IDLE_SECONDS": "2",
+        "RECRUIT_WORKER_CONCURRENCY": "4",
         "RECRUIT_SMOKE_DELAY_MS": "1200",
         "PYTHONPATH": str(PROJECT_ROOT),
     })
@@ -127,7 +135,7 @@ def main(argv=None):
 
         interrupted = _submit(base_url, tenant, "worker-crash")
         _wait_status(base_url, tenant, [interrupted], "running", args.timeout)
-        _stop(worker)
+        _kill(worker)
         worker = None
         _wait_status(base_url, tenant, [interrupted], "completed", args.timeout)
         worker = _start([str(go_binary)], env)

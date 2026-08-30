@@ -69,7 +69,7 @@ class RedisStreamsTaskQueue:
         max_size: int = 1000,
         block_ms: int = 1000,
         max_attempts: int = 3,
-        reclaim_idle_ms: int = 60_000,
+        reclaim_idle_ms: int = 180_000,
         client: Any = None,
     ):
         self.redis_url = redis_url

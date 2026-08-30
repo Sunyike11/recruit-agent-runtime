@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -28,6 +29,7 @@ type config struct {
 	MaxAttempts int
 	Block       time.Duration
 	ReclaimIdle time.Duration
+	Concurrency int
 }
 
 func loadConfig() (config, error) {
@@ -38,7 +40,8 @@ func loadConfig() (config, error) {
 		Group:       envOr("RECRUIT_TASK_GROUP", "recruit-workers"),
 		Consumer:    envOr("RECRUIT_WORKER_ID", fmt.Sprintf("go-%s-%d", host, os.Getpid())),
 		MaxAttempts: envInt("RECRUIT_MAX_ATTEMPTS", 3), Block: 2 * time.Second,
-		ReclaimIdle: time.Duration(envInt("RECRUIT_RECLAIM_IDLE_SECONDS", 60)) * time.Second,
+		ReclaimIdle: time.Duration(envInt("RECRUIT_RECLAIM_IDLE_SECONDS", 180)) * time.Second,
+		Concurrency: envInt("RECRUIT_WORKER_CONCURRENCY", 4),
 	}
 	if c.RedisURL == "" || c.APIBaseURL == "" || c.Token == "" {
 		return c, errors.New("RECRUIT_REDIS_URL, RECRUIT_API_BASE_URL and RECRUIT_WORKER_TOKEN are required")
@@ -57,6 +60,9 @@ func (d *dispatcher) run(ctx context.Context) error {
 		return err
 	}
 	go d.heartbeat(ctx)
+	semaphore := make(chan struct{}, d.cfg.Concurrency)
+	var inFlight sync.WaitGroup
+	defer inFlight.Wait()
 	for ctx.Err() == nil {
 		messages, err := d.claimStale(ctx)
 		if err != nil && !errors.Is(err, redis.Nil) {
@@ -77,7 +83,17 @@ func (d *dispatcher) run(ctx context.Context) error {
 			}
 		}
 		for _, message := range messages {
-			d.handle(ctx, message)
+			select {
+			case semaphore <- struct{}{}:
+				inFlight.Add(1)
+				go func(item redis.XMessage) {
+					defer inFlight.Done()
+					defer func() { <-semaphore }()
+					d.handle(context.Background(), item)
+				}(message)
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 	}
 	return ctx.Err()
