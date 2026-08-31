@@ -42,7 +42,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         runtime_store = store or build_runtime_store(db_path, database_url)
-        candidate_store = build_candidate_store(db_path)
+        candidate_store = build_candidate_store(db_path, database_url)
         review_memory_store = build_review_memory_store(db_path)
         blob_store = build_resume_blob_store()
         submitter = runtime_submitter or build_runtime_submitter(runtime_store, review_memory_store)

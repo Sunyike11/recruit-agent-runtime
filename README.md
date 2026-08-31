@@ -176,6 +176,11 @@ Phase 16C3 在启用 `RECRUIT_RUNTIME_DATABASE_URL` 时进一步持久化 API ta
 等待至少一次投递。任务信封包含 JD 或摄取定位信息，生产部署应配合 PostgreSQL 磁盘加密、
 最小权限、保留期和审计策略。
 
+Phase 16E1 将 Candidate、ResumeVersion、CandidateProfileVersion、ResumeEvidence、
+managed candidate index 和候选人幂等记录迁入同一 PostgreSQL。未配置数据库 URL 时这些能力
+仍使用 SQLite。当前 Review/Memory 仍待迁移；Candidate MCP 的 PostgreSQL transport 也在
+下一阶段接入。
+
 ### Go Dispatcher
 
 Phase 16D1 将 Redis 消费、pending reclaim、重试、DLQ、worker heartbeat 和优雅停机

@@ -617,6 +617,13 @@ class CandidateSQLiteStore:
             )
         return True, object_id
 
+    def update_idempotency_object(self, *, tenant_id: str, key: str, object_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE candidate_idempotency SET object_id = ? WHERE tenant_id = ? AND idempotency_key = ?",
+                (object_id, tenant_id, key),
+            )
+
 
 class ResumeBlobStore:
     def __init__(self, root_dir: str | Path = "storage/resume_blobs"):

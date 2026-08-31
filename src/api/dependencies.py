@@ -9,6 +9,7 @@ from src.domain.candidate_management import (
     ResumeEvidenceRecord,
     profile_to_index_document,
 )
+from src.domain.postgres_candidate_store import CandidatePostgreSQLStore
 from src.integration.production_skill_graph import ProductionSkillGraphConfig, build_production_skill_graph_runner
 from src.memory.review_loop import ReviewMemoryStore
 from src.mcp.gateway import CandidateMCPGatewayConfig, build_candidate_mcp_retrieve_callable
@@ -40,7 +41,9 @@ def build_runtime_store(db_path: str | None = None, database_url: str | None = N
     return SQLiteRuntimeStore(db_path or DEFAULT_DB_PATH)
 
 
-def build_candidate_store(db_path: str | None = None) -> CandidateSQLiteStore:
+def build_candidate_store(db_path: str | None = None, database_url: str | None = None) -> Any:
+    if database_url:
+        return CandidatePostgreSQLStore(database_url)
     return CandidateSQLiteStore(db_path or DEFAULT_DB_PATH)
 
 
@@ -159,7 +162,7 @@ def build_runtime_submitter(store: Any, review_memory_store: ReviewMemoryStore |
 def build_ingestion_submitter(
     *,
     runtime_store: Any,
-    candidate_store: CandidateSQLiteStore,
+    candidate_store: Any,
     blob_store: ResumeBlobStore,
 ) -> Callable[[Any, str], RuntimeEntryResult]:
     registry = SkillRegistry()

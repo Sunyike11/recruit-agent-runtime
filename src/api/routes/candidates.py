@@ -86,12 +86,7 @@ async def create_candidate(
         external_ref=payload.external_ref,
         metadata=payload.metadata,
     )
-    # Replace the pending idempotency mapping with a stable mapping by using the same key.
-    with store._connect() as conn:  # repository-local compatibility update
-        conn.execute(
-            "UPDATE candidate_idempotency SET object_id = ? WHERE tenant_id = ? AND idempotency_key = ?",
-            (candidate.candidate_id, tenant_id, idempotency_key),
-        )
+    store.update_idempotency_object(tenant_id=tenant_id, key=idempotency_key, object_id=candidate.candidate_id)
     _manager(request).metrics["candidate_created_count"] += 1
     return CreateCandidateResponse(
         candidate_id=candidate.candidate_id,
@@ -210,18 +205,10 @@ async def upload_resume_version(
             status="queued",
             ingestion_task_id=task.task_id,
         )
-        with store._connect() as conn:
-            conn.execute(
-                "UPDATE candidate_idempotency SET object_id = ? WHERE tenant_id = ? AND idempotency_key = ?",
-                (record.resume_version_id, tenant_id, idempotency_key),
-            )
+        store.update_idempotency_object(tenant_id=tenant_id, key=idempotency_key, object_id=record.resume_version_id)
         ingestion_task_id = task.task_id
     else:
-        with store._connect() as conn:
-            conn.execute(
-                "UPDATE candidate_idempotency SET object_id = ? WHERE tenant_id = ? AND idempotency_key = ?",
-                (record.resume_version_id, tenant_id, idempotency_key),
-            )
+        store.update_idempotency_object(tenant_id=tenant_id, key=idempotency_key, object_id=record.resume_version_id)
         _manager(request).metrics["duplicate_upload_count"] += 1
         ingestion_task_id = record.ingestion_task_id
     return ResumeVersionUploadResponse(
