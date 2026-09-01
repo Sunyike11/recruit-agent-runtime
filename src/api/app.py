@@ -30,6 +30,7 @@ def create_app(
     store: Any = None,
     runtime_submitter: Optional[Callable[..., Any]] = None,
     db_path: str | None = None,
+    blob_root_dir: str | None = None,
     database_url: str | None = None,
     redis_url: str | None = None,
     worker_token: str | None = None,
@@ -44,7 +45,7 @@ def create_app(
         runtime_store = store or build_runtime_store(db_path, database_url)
         candidate_store = build_candidate_store(db_path, database_url)
         review_memory_store = build_review_memory_store(db_path)
-        blob_store = build_resume_blob_store()
+        blob_store = build_resume_blob_store(blob_root_dir)
         submitter = runtime_submitter or build_runtime_submitter(runtime_store, review_memory_store)
         ingestion_submitter = build_ingestion_submitter(
             runtime_store=runtime_store,

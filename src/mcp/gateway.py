@@ -47,6 +47,7 @@ class CandidateMCPGatewayConfig:
     dataset_dir: str = "evaluation_data/v1"
     provider_mode: str = "evaluation"
     db_path: str = "storage/sqlite/recruit_api_runtime.sqlite"
+    database_url: str = ""
     tenant_id: str = "public_eval"
     access_scope: str = DEFAULT_ACCESS_SCOPE
     allowed_tools: Sequence[str] = field(default_factory=lambda: sorted(ALLOWED_CANDIDATE_TOOLS))
@@ -83,6 +84,7 @@ class CandidateMCPGateway:
                 dataset_dir=self.config.dataset_dir,
                 provider_mode=self.config.provider_mode,
                 db_path=self.config.db_path,
+                database_url=self.config.database_url,
                 timeout_seconds=self.config.timeout_seconds,
             )
         )
@@ -273,6 +275,7 @@ def build_candidate_mcp_retrieve_callable(
     dataset_dir: str = "evaluation_data/v1",
     provider_mode: str = "evaluation",
     db_path: str = "storage/sqlite/recruit_api_runtime.sqlite",
+    database_url: str = "",
     direct_fallback_callable: Optional[Callable[[Dict[str, Any], Any], Any]] = None,
     config: Optional[CandidateMCPGatewayConfig] = None,
 ) -> Callable[[Dict[str, Any], Any], Dict[str, Any]]:
@@ -280,6 +283,7 @@ def build_candidate_mcp_retrieve_callable(
         dataset_dir=dataset_dir,
         provider_mode=provider_mode,
         db_path=db_path,
+        database_url=database_url,
     )
 
     def retrieve(input_data: Dict[str, Any], context: Any = None) -> Dict[str, Any]:

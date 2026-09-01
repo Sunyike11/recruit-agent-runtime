@@ -6,6 +6,7 @@ from typing import Any, Dict, List, Mapping, Optional, Protocol, Sequence
 
 from src.evaluation.dataset import RecruitmentCandidate, load_recruitment_eval_dataset
 from src.domain.candidate_management import CandidateSQLiteStore
+from src.domain.postgres_candidate_store import CandidatePostgreSQLStore
 from src.runtime.candidate_preview import (
     build_candidate_profile_preview_v2,
     candidate_profile_preview_v2_to_matcher_input,
@@ -57,12 +58,13 @@ class CandidateDataProvider(Protocol):
 @dataclass
 class ManagedCandidateDataProvider:
     db_path: str | Path = "storage/sqlite/recruit_api_runtime.sqlite"
+    database_url: str = ""
     max_top_k: int = 20
     max_query_chars: int = 1200
-    _store: CandidateSQLiteStore = field(init=False)
+    _store: Any = field(init=False)
 
     def __post_init__(self) -> None:
-        self._store = CandidateSQLiteStore(self.db_path)
+        self._store = CandidatePostgreSQLStore(self.database_url) if self.database_url else CandidateSQLiteStore(self.db_path)
 
     def search_candidates(
         self,

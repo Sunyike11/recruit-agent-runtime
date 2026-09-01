@@ -1,4 +1,5 @@
 import argparse
+import os
 import sys
 from pathlib import Path
 
@@ -24,6 +25,7 @@ def main(argv=None):
         dataset_dir=args.dataset_dir,
         provider_mode=args.provider_mode,
         db_path=args.db_path,
+        database_url=os.getenv("RECRUIT_CANDIDATE_DATABASE_URL", ""),
     )
     server.run(transport="stdio")
     return 0

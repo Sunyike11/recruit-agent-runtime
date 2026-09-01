@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 import sys
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -34,6 +35,7 @@ class CandidateMCPClientConfig:
     dataset_dir: str = "evaluation_data/v1"
     provider_mode: str = "evaluation"
     db_path: str = "storage/sqlite/recruit_api_runtime.sqlite"
+    database_url: str = ""
     command: str = sys.executable
     server_script: str = str(PROJECT_ROOT / "scripts" / "run_candidate_mcp_server.py")
     cwd: str = str(PROJECT_ROOT)
@@ -98,6 +100,10 @@ class CandidateMCPClient:
         return output
 
     def _server_parameters(self) -> StdioServerParameters:
+        server_env = dict(os.environ)
+        server_env.update(self.config.env or {})
+        if self.config.database_url:
+            server_env["RECRUIT_CANDIDATE_DATABASE_URL"] = self.config.database_url
         return StdioServerParameters(
             command=self.config.command,
             args=[
@@ -110,7 +116,7 @@ class CandidateMCPClient:
                 self.config.db_path,
             ],
             cwd=self.config.cwd,
-            env=self.config.env,
+            env=server_env,
         )
 
     def _session(self):

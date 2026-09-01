@@ -178,8 +178,11 @@ Phase 16C3 在启用 `RECRUIT_RUNTIME_DATABASE_URL` 时进一步持久化 API ta
 
 Phase 16E1 将 Candidate、ResumeVersion、CandidateProfileVersion、ResumeEvidence、
 managed candidate index 和候选人幂等记录迁入同一 PostgreSQL。未配置数据库 URL 时这些能力
-仍使用 SQLite。当前 Review/Memory 仍待迁移；Candidate MCP 的 PostgreSQL transport 也在
-下一阶段接入。
+仍使用 SQLite。当前 Review/Memory 仍待迁移。
+
+Phase 16E2 已让 managed Candidate MCP stdio 子进程读取 PostgreSQL。API 会通过子进程环境
+变量传递数据库连接信息，避免把带密码的 URL 放入进程命令行；独立启动 MCP Server 时可设置
+`RECRUIT_CANDIDATE_DATABASE_URL`。SQLite managed provider 和公开 evaluation provider 保持兼容。
 
 ### Go Dispatcher
 

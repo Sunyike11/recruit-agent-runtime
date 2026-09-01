@@ -17,9 +17,10 @@ def create_candidate_mcp_server(
     *,
     provider_mode: str = "evaluation",
     db_path: str | Path = "storage/sqlite/recruit_api_runtime.sqlite",
+    database_url: str = "",
 ) -> FastMCP:
     if provider_mode == "managed":
-        provider = ManagedCandidateDataProvider(db_path=db_path)
+        provider = ManagedCandidateDataProvider(db_path=db_path, database_url=database_url)
     else:
         provider = EvaluationDatasetCandidateProvider(dataset_dir=dataset_dir)
     server = FastMCP(SERVER_NAME)

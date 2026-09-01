@@ -67,6 +67,7 @@ def get_tenant_id(value: str | None) -> str:
 def build_runtime_submitter(store: Any, review_memory_store: ReviewMemoryStore | None = None) -> Callable[[CreateMatchingTaskRequest, str], Any]:
     default_runner = build_default_graph_runner()
     managed_db_path = str(getattr(store, "db_path", DEFAULT_DB_PATH))
+    managed_database_url = str(getattr(store, "database_url", "") or "")
 
     def submit(request: CreateMatchingTaskRequest, tenant_id: str):
         memory_result = None
@@ -102,9 +103,11 @@ def build_runtime_submitter(store: Any, review_memory_store: ReviewMemoryStore |
                 direct_fallback_callable=None,
                 provider_mode="managed",
                 db_path=managed_db_path,
+                database_url=managed_database_url,
                 config=CandidateMCPGatewayConfig(
                     provider_mode="managed",
                     db_path=managed_db_path,
+                    database_url=managed_database_url,
                     tenant_id=tenant_id,
                     access_scope="managed_candidates",
                 ),
