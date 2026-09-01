@@ -44,7 +44,7 @@ def create_app(
     async def lifespan(app: FastAPI):
         runtime_store = store or build_runtime_store(db_path, database_url)
         candidate_store = build_candidate_store(db_path, database_url)
-        review_memory_store = build_review_memory_store(db_path)
+        review_memory_store = build_review_memory_store(db_path, database_url)
         blob_store = build_resume_blob_store(blob_root_dir)
         submitter = runtime_submitter or build_runtime_submitter(runtime_store, review_memory_store)
         ingestion_submitter = build_ingestion_submitter(

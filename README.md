@@ -184,6 +184,12 @@ Phase 16E2 已让 managed Candidate MCP stdio 子进程读取 PostgreSQL。API �
 变量传递数据库连接信息，避免把带密码的 URL 放入进程命令行；独立启动 MCP Server 时可设置
 `RECRUIT_CANDIDATE_DATABASE_URL`。SQLite managed provider 和公开 evaluation provider 保持兼容。
 
+Phase 16E3 将人工反馈、Review、Human Decision、Memory Candidate 和 Governed Memory
+迁入 PostgreSQL。它们与 Runtime、API task state、Candidate 数据共用
+`RECRUIT_RUNTIME_DATABASE_URL`；JSON 结构使用 JSONB，审批使用行锁，受控记忆版本分配使用
+租户级事务 advisory lock 和唯一约束，避免并发审批生成重复版本。未配置数据库 URL 时仍使用
+SQLite，因此本地零依赖开发方式保持不变。
+
 ### Go Dispatcher
 
 Phase 16D1 将 Redis 消费、pending reclaim、重试、DLQ、worker heartbeat 和优雅停机

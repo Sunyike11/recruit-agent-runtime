@@ -29,6 +29,7 @@ from src.memory.review_loop import (
     ReviewItem,
     ReviewMemoryStore,
 )
+from src.memory.postgres_review_store import ReviewMemoryPostgreSQLStore
 
 __all__ = [
     "MemoryContext",
@@ -58,4 +59,5 @@ __all__ = [
     "MemoryCandidate",
     "ReviewItem",
     "ReviewMemoryStore",
+    "ReviewMemoryPostgreSQLStore",
 ]

@@ -12,6 +12,7 @@ from src.domain.candidate_management import (
 from src.domain.postgres_candidate_store import CandidatePostgreSQLStore
 from src.integration.production_skill_graph import ProductionSkillGraphConfig, build_production_skill_graph_runner
 from src.memory.review_loop import ReviewMemoryStore
+from src.memory.postgres_review_store import ReviewMemoryPostgreSQLStore
 from src.mcp.gateway import CandidateMCPGatewayConfig, build_candidate_mcp_retrieve_callable
 from src.runtime.memory_context import RuntimeMemoryContextConfig, build_runtime_memory_context
 from src.runtime.entry import (
@@ -51,7 +52,9 @@ def build_resume_blob_store(root_dir: str | None = None) -> ResumeBlobStore:
     return ResumeBlobStore(root_dir or DEFAULT_BLOB_DIR)
 
 
-def build_review_memory_store(db_path: str | None = None) -> ReviewMemoryStore:
+def build_review_memory_store(db_path: str | None = None, database_url: str | None = None) -> Any:
+    if database_url:
+        return ReviewMemoryPostgreSQLStore(database_url)
     return ReviewMemoryStore(db_path or DEFAULT_DB_PATH)
 
 
@@ -64,7 +67,7 @@ def get_tenant_id(value: str | None) -> str:
         raise InvalidTenant("Invalid or missing X-Tenant-ID") from exc
 
 
-def build_runtime_submitter(store: Any, review_memory_store: ReviewMemoryStore | None = None) -> Callable[[CreateMatchingTaskRequest, str], Any]:
+def build_runtime_submitter(store: Any, review_memory_store: Any = None) -> Callable[[CreateMatchingTaskRequest, str], Any]:
     default_runner = build_default_graph_runner()
     managed_db_path = str(getattr(store, "db_path", DEFAULT_DB_PATH))
     managed_database_url = str(getattr(store, "database_url", "") or "")
